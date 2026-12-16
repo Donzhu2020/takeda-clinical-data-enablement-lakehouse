@@ -50,9 +50,22 @@ FROM STREAM read_files(
   inferSchema => true
 );
 
+-- Audit / quarantine layer.
+-- `disposition` states what the pipeline did with each logged record so that the
+-- Bronze -> Silver row counts can be reconciled exactly:
+--   REJECTED              : dropped from Silver
+--   SUPERSEDED            : older duplicate replaced by the latest EDC push
+--   CORRECTED_AND_PASSED  : auto-corrected (e.g. subject ID regex) and kept in Silver
+--   FLAGGED_PASSED        : kept in Silver but escalated (e.g. overdue SAE report)
 CREATE OR REFRESH MATERIALIZED VIEW workspace.takeda_audit.quarantine_clinical_anomalies
 TBLPROPERTIES ("quality" = "quarantine")
 AS
+WITH ranked_dm AS (
+  SELECT
+    *,
+    ROW_NUMBER() OVER (PARTITION BY USUBJID ORDER BY EDC_LAST_UPD_TS DESC) AS rn
+  FROM workspace.takeda_bronze.edc_dm_raw
+)
 SELECT
   'EDC_DM' AS source_domain,
   USUBJID AS record_key,
@@ -60,11 +73,16 @@ SELECT
   CASE
     WHEN AGE < 18 OR AGE > 120 THEN 'INVALID_AGE_RANGE'
     WHEN to_date(RFICDTC) > to_date(RANDDTC) THEN 'CONSENT_AFTER_RANDOMIZATION'
-    ELSE 'DUPLICATE_SUBJECT_RECORD'
+    WHEN rn > 1 THEN 'DUPLICATE_SUBJECT_RECORD'
+    ELSE 'UNKNOWN_DM_DEFECT'
   END AS defect_reason,
+  CASE
+    WHEN AGE < 18 OR AGE > 120 OR to_date(RFICDTC) > to_date(RANDDTC) THEN 'REJECTED'
+    ELSE 'SUPERSEDED'
+  END AS disposition,
   current_timestamp() AS quarantined_ts
-FROM workspace.takeda_bronze.edc_dm_raw
-WHERE AGE < 18 OR AGE > 120 OR to_date(RFICDTC) > to_date(RANDDTC)
+FROM ranked_dm
+WHERE AGE < 18 OR AGE > 120 OR to_date(RFICDTC) > to_date(RANDDTC) OR rn > 1
 
 UNION ALL
 
@@ -78,6 +96,11 @@ SELECT
     WHEN SUBJ_ID NOT LIKE '%-%-%' THEN 'SUBJECT_ID_FORMAT_DRIFT'
     ELSE 'UNKNOWN_LAB_DEFECT'
   END AS defect_reason,
+  CASE
+    WHEN RESULT_NUM IS NULL OR RESULT_NUM < 0
+      OR (TEST_CD = 'BILI' AND RESULT_UNIT <> 'mg/dL') THEN 'REJECTED'
+    ELSE 'CORRECTED_AND_PASSED'
+  END AS disposition,
   current_timestamp() AS quarantined_ts
 FROM workspace.takeda_bronze.central_lab_raw
 WHERE RESULT_NUM IS NULL OR RESULT_NUM < 0
@@ -91,6 +114,7 @@ SELECT
   RECORD_UUID AS record_key,
   SITEID AS site_id,
   'OUT_OF_BOUNDS_LIKERT_SCORE' AS defect_reason,
+  'REJECTED' AS disposition,
   current_timestamp() AS quarantined_ts
 FROM workspace.takeda_bronze.ecoa_diaries_raw
 WHERE FATIGUE_NRS < 0 OR FATIGUE_NRS > 10
@@ -106,6 +130,10 @@ SELECT
     WHEN AESER = 'Y' AND SAE_REPORTED_DTC IS NULL THEN 'OVERDUE_24H_SAE_REPORTING_SLA'
     ELSE 'UNKNOWN_PV_DEFECT'
   END AS defect_reason,
+  CASE
+    WHEN AEENDTC IS NOT NULL AND to_date(AEENDTC) < to_date(AESTDTC) THEN 'REJECTED'
+    ELSE 'FLAGGED_PASSED'
+  END AS disposition,
   current_timestamp() AS quarantined_ts
 FROM workspace.takeda_bronze.pv_ae_raw
 WHERE (AEENDTC IS NOT NULL AND to_date(AEENDTC) < to_date(AESTDTC))
@@ -140,6 +168,8 @@ SELECT
 FROM deduplicated_dm
 WHERE rn = 1;
 
+-- Subject IDs with a missing hyphen (e.g. SITE1010001) are normalized to SITE-101-0001
+-- and kept; the original defect stays visible in the audit layer (CORRECTED_AND_PASSED).
 CREATE OR REFRESH MATERIALIZED VIEW workspace.takeda_silver.sdtm_lb (
   CONSTRAINT valid_lab_result EXPECT (LBORRES IS NOT NULL AND LBORRES >= 0) ON VIOLATION DROP ROW,
   CONSTRAINT valid_bili_unit EXPECT (NOT (LBTESTCD = 'BILI' AND LBORRESU <> 'mg/dL')) ON VIOLATION DROP ROW
@@ -168,8 +198,7 @@ AS SELECT
     ELSE 'NORMAL'
   END AS LBNRIND,
   LAB_VENDOR AS LBNAM
-FROM workspace.takeda_bronze.central_lab_raw
-WHERE SUBJ_ID LIKE '%-%-%';
+FROM workspace.takeda_bronze.central_lab_raw;
 
 CREATE OR REFRESH MATERIALIZED VIEW workspace.takeda_silver.sdtm_ae (
   CONSTRAINT valid_ae_dates EXPECT (AEENDTC IS NULL OR to_date(AEENDTC) >= to_date(AESTDTC)) ON VIOLATION DROP ROW
@@ -189,41 +218,78 @@ AS SELECT
   SAE_REPORTED_DTC
 FROM workspace.takeda_bronze.pv_ae_raw;
 
+-- AE and ALT are pre-aggregated per subject before joining to DM. Joining the two
+-- one-to-many tables directly would multiply every AE row by the number of ALT results.
+-- avg_subject_mean_alt is the mean of each subject's own mean ALT (each subject weighted equally).
 CREATE OR REFRESH MATERIALIZED VIEW workspace.takeda_gold.biostats_patient_safety_summary
 TBLPROPERTIES ("quality" = "gold", "consumer" = "Statistical_Programming")
-AS SELECT
+AS
+WITH ae_by_subj AS (
+  SELECT
+    USUBJID,
+    COUNT(DISTINCT AESPID) AS subj_total_aes,
+    COUNT(DISTINCT CASE WHEN AESER = 'Y' THEN AESPID END) AS subj_serious_aes
+  FROM workspace.takeda_silver.sdtm_ae
+  GROUP BY USUBJID
+),
+alt_by_subj AS (
+  SELECT
+    USUBJID,
+    AVG(LBORRES) AS subj_mean_alt
+  FROM workspace.takeda_silver.sdtm_lb
+  WHERE LBTESTCD = 'ALT'
+  GROUP BY USUBJID
+)
+SELECT
   dm.STUDYID,
   dm.SITEID,
   dm.ARM,
   COUNT(DISTINCT dm.USUBJID) AS enrolled_subjects,
-  COUNT(DISTINCT ae.AESPID) AS total_adverse_events,
-  SUM(CASE WHEN ae.AESER = 'Y' THEN 1 ELSE 0 END) AS serious_adverse_events,
-  ROUND(AVG(lb.LBORRES), 2) AS avg_alt_level
+  COALESCE(SUM(ae.subj_total_aes), 0) AS total_adverse_events,
+  COALESCE(SUM(ae.subj_serious_aes), 0) AS serious_adverse_events,
+  ROUND(AVG(alt.subj_mean_alt), 2) AS avg_subject_mean_alt
 FROM workspace.takeda_silver.sdtm_dm dm
-LEFT JOIN workspace.takeda_silver.sdtm_ae ae ON dm.USUBJID = ae.USUBJID
-LEFT JOIN workspace.takeda_silver.sdtm_lb lb ON dm.USUBJID = lb.USUBJID AND lb.LBTESTCD = 'ALT'
+LEFT JOIN ae_by_subj ae ON dm.USUBJID = ae.USUBJID
+LEFT JOIN alt_by_subj alt ON dm.USUBJID = alt.USUBJID
 GROUP BY dm.STUDYID, dm.SITEID, dm.ARM;
 
+-- Row-level reconciliation per feed:
+--   unreconciled_rows = bronze_ingested_rows - silver_clean_rows - rejected_rows
+-- It should be 0 for every feed. flagged_but_passed_rows are audit entries that
+-- still reach Silver (auto-corrected or escalated) and are NOT part of that equation.
 CREATE OR REFRESH MATERIALIZED VIEW workspace.takeda_gold.dataops_reconciliation_kpis
 TBLPROPERTIES ("quality" = "gold", "consumer" = "Data_Enablement_Ops")
 AS
+WITH bronze AS (
+  SELECT 'EDC_DM' AS feed_name, COUNT(*) AS bronze_ingested_rows FROM workspace.takeda_bronze.edc_dm_raw
+  UNION ALL
+  SELECT 'CENTRAL_LAB', COUNT(*) FROM workspace.takeda_bronze.central_lab_raw
+  UNION ALL
+  SELECT 'SAFETY_PV', COUNT(*) FROM workspace.takeda_bronze.pv_ae_raw
+),
+silver AS (
+  SELECT 'EDC_DM' AS feed_name, COUNT(*) AS silver_clean_rows FROM workspace.takeda_silver.sdtm_dm
+  UNION ALL
+  SELECT 'CENTRAL_LAB', COUNT(*) FROM workspace.takeda_silver.sdtm_lb
+  UNION ALL
+  SELECT 'SAFETY_PV', COUNT(*) FROM workspace.takeda_silver.sdtm_ae
+),
+audit AS (
+  SELECT
+    source_domain AS feed_name,
+    SUM(CASE WHEN disposition IN ('REJECTED', 'SUPERSEDED') THEN 1 ELSE 0 END) AS rejected_rows,
+    SUM(CASE WHEN disposition IN ('CORRECTED_AND_PASSED', 'FLAGGED_PASSED') THEN 1 ELSE 0 END) AS flagged_but_passed_rows
+  FROM workspace.takeda_audit.quarantine_clinical_anomalies
+  GROUP BY source_domain
+)
 SELECT
-  'EDC_DM' AS feed_name,
-  (SELECT COUNT(*) FROM workspace.takeda_bronze.edc_dm_raw) AS bronze_ingested_rows,
-  (SELECT COUNT(*) FROM workspace.takeda_silver.sdtm_dm) AS silver_clean_rows,
-  (SELECT COUNT(*) FROM workspace.takeda_audit.quarantine_clinical_anomalies WHERE source_domain = 'EDC_DM') AS quarantined_rows,
-  ROUND((SELECT COUNT(*) FROM workspace.takeda_silver.sdtm_dm) * 100.0 / NULLIF((SELECT COUNT(*) FROM workspace.takeda_bronze.edc_dm_raw), 0), 2) AS pass_rate_pct
-UNION ALL
-SELECT
-  'CENTRAL_LAB' AS feed_name,
-  (SELECT COUNT(*) FROM workspace.takeda_bronze.central_lab_raw) AS bronze_ingested_rows,
-  (SELECT COUNT(*) FROM workspace.takeda_silver.sdtm_lb) AS silver_clean_rows,
-  (SELECT COUNT(*) FROM workspace.takeda_audit.quarantine_clinical_anomalies WHERE source_domain = 'CENTRAL_LAB') AS quarantined_rows,
-  ROUND((SELECT COUNT(*) FROM workspace.takeda_silver.sdtm_lb) * 100.0 / NULLIF((SELECT COUNT(*) FROM workspace.takeda_bronze.central_lab_raw), 0), 2) AS pass_rate_pct
-UNION ALL
-SELECT
-  'SAFETY_PV' AS feed_name,
-  (SELECT COUNT(*) FROM workspace.takeda_bronze.pv_ae_raw) AS bronze_ingested_rows,
-  (SELECT COUNT(*) FROM workspace.takeda_silver.sdtm_ae) AS silver_clean_rows,
-  (SELECT COUNT(*) FROM workspace.takeda_audit.quarantine_clinical_anomalies WHERE source_domain = 'SAFETY_PV') AS quarantined_rows,
-  ROUND((SELECT COUNT(*) FROM workspace.takeda_silver.sdtm_ae) * 100.0 / NULLIF((SELECT COUNT(*) FROM workspace.takeda_bronze.pv_ae_raw), 0), 2) AS pass_rate_pct;
+  b.feed_name,
+  b.bronze_ingested_rows,
+  s.silver_clean_rows,
+  COALESCE(a.rejected_rows, 0) AS rejected_rows,
+  COALESCE(a.flagged_but_passed_rows, 0) AS flagged_but_passed_rows,
+  b.bronze_ingested_rows - s.silver_clean_rows - COALESCE(a.rejected_rows, 0) AS unreconciled_rows,
+  ROUND(s.silver_clean_rows * 100.0 / NULLIF(b.bronze_ingested_rows, 0), 2) AS pass_rate_pct
+FROM bronze b
+JOIN silver s ON b.feed_name = s.feed_name
+LEFT JOIN audit a ON b.feed_name = a.feed_name;

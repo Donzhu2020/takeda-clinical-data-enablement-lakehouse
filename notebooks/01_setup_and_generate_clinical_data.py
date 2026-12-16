@@ -77,7 +77,7 @@ for i in range(1, num_patients + 1):
         "RACE": str(rng.choice(races, p=[0.6, 0.22, 0.13, 0.05])),
         "ARM": arm, "RFICDTC": icf_date.strftime("%Y-%m-%d"),
         "RANDDTC": rand_date.strftime("%Y-%m-%d"), "SUBJSTAT": status,
-        "EDC_LAST_UPD_TS": (rand_date + timedelta(days=int(rng.integers(1, 120)))).isoformat(),
+        "EDC_LAST_UPD_TS": (rand_date + timedelta(days=int(rng.integers(1, 120)))).strftime("%Y-%m-%dT%H:%M:%S"),
     })
 
     max_visits = len(visit_offsets) if status != "DISCONTINUED" else int(rng.integers(2, len(visit_offsets)))
@@ -96,9 +96,9 @@ for i in range(1, num_patients + 1):
 dm_df = pd.DataFrame(dm_rows)
 sv_df = pd.DataFrame(sv_rows)
 
-# ANOMALY 3: Duplicate subject records pushed by EDC vendor
+# ANOMALY 3: Duplicate subject records pushed by EDC vendor (same ISO-8601 format as the originals)
 dups = dm_df.sample(n=max(3, int(num_patients * 0.01)), random_state=seed).copy()
-dups["EDC_LAST_UPD_TS"] = (pd.to_datetime(dups["EDC_LAST_UPD_TS"]) + pd.Timedelta(hours=4)).astype(str)
+dups["EDC_LAST_UPD_TS"] = (pd.to_datetime(dups["EDC_LAST_UPD_TS"]) + pd.Timedelta(hours=4)).dt.strftime("%Y-%m-%dT%H:%M:%S")
 dm_df = pd.concat([dm_df, dups], ignore_index=True)
 
 # 3. Central Lab Vendor Feed (LB)
@@ -109,21 +109,23 @@ lab_tests = [
     {"LBTESTCD": "HGB", "LBTEST": "Hemoglobin", "UNIT": "g/dL", "MEAN": 13.8, "SD": 1.4, "LOW": 12.0, "HIGH": 17.5},
 ]
 lab_rows = []
+lab_rows_skipped_outage = 0  # rows the vendor never delivered (used by the manifest)
 
 for row in sv_df.itertuples():
-    # VENDOR DISRUPTION 1: EU central lab SFTP outage causing missing feeds
+    # ANOMALY 4 (vendor disruption): EU central lab SFTP outage causing missing feeds
     if row.SITEID in ("SITE-202", "SITE-203") and "2026-02-01" <= row.SVSTDTC <= "2026-03-15":
+        lab_rows_skipped_outage += len(lab_tests)
         continue
     for test in lab_tests:
         val = max(0.05, round(float(rng.normal(test["MEAN"], test["SD"])), 2))
         unit = test["UNIT"]
-        # ANOMALY 4: Unconverted unit mismatch (umol/L vs mg/dL)
+        # ANOMALY 5: Unconverted unit mismatch (umol/L vs mg/dL)
         if test["LBTESTCD"] == "BILI" and row.SITEID == "SITE-201" and rng.random() < 0.25:
             unit = "umol/L"
-        # ANOMALY 5: Invalid negative lab result (-99) or null value
+        # ANOMALY 6: Invalid negative lab result (-99) or null value
         if rng.random() < 0.01:
             val = -99.0 if rng.random() < 0.5 else np.nan
-        # ANOMALY 6: Subject ID format drift (missing hyphen)
+        # ANOMALY 7: Subject ID format drift (missing hyphen)
         lab_subj_id = row.USUBJID.replace("-", "") if rng.random() < 0.012 else row.USUBJID
 
         lab_rows.append({
@@ -132,7 +134,7 @@ for row in sv_df.itertuples():
             "COLLECTION_DATE": row.SVSTDTC, "TEST_CD": test["LBTESTCD"], "TEST_NAME": test["LBTEST"],
             "RESULT_NUM": val, "RESULT_UNIT": unit, "REF_LOW": test["LOW"], "REF_HIGH": test["HIGH"],
             "LAB_VENDOR": "GlobalCentralLabs_Inc",
-            "BATCH_FILE_TS": (datetime.strptime(row.SVSTDTC, "%Y-%m-%d") + timedelta(days=2)).isoformat(),
+            "BATCH_FILE_TS": (datetime.strptime(row.SVSTDTC, "%Y-%m-%d") + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%S"),
         })
 lab_df = pd.DataFrame(lab_rows)
 
@@ -163,10 +165,10 @@ for row in dm_df.drop_duplicates("USUBJID").itertuples():
         onset_dt = rand_dt + timedelta(days=int(rng.integers(2, 60)))
         is_sae = "Y" if rng.random() < 0.15 else "N"
         end_dt = (onset_dt + timedelta(days=int(rng.integers(3, 20)))).strftime("%Y-%m-%d")
-        # ANOMALY 10: Adverse event end date earlier than start date
+        # ANOMALY 9: Adverse event end date earlier than start date
         if rng.random() < 0.02:
             end_dt = (onset_dt - timedelta(days=3)).strftime("%Y-%m-%d")
-        # ANOMALY 11: Serious Adverse Event (SAE) missing 24h regulatory report timestamp
+        # ANOMALY 10: Serious Adverse Event (SAE) missing 24h regulatory report timestamp
         sae_rep = (onset_dt + timedelta(days=1)).strftime("%Y-%m-%d") if is_sae == "Y" else None
         if is_sae == "Y" and rng.random() < 0.15:
             sae_rep = None
@@ -178,10 +180,11 @@ for row in dm_df.drop_duplicates("USUBJID").itertuples():
         })
 ae_df = pd.DataFrame(ae_rows)
 
-# 6. Vendor Manifest
+# 6. Vendor Manifest (record counts are derived from the generated data, not hard-coded)
+total_rows_landed = len(dm_df) + len(sv_df) + len(lab_df) + len(ecoa_df) + len(ae_df)
 manifest_df = pd.DataFrame([
-    {"batch_id": "BATCH-2026-02-15-LAB", "vendor": "GlobalCentralLabs_Inc", "feed": "central_lab", "status": "FAILED_SFTP_TIMEOUT", "affected_sites": "SITE-202,SITE-203", "records_expected": 420, "records_landed": 0, "incident_ticket": "INC-8841"},
-    {"batch_id": "BATCH-2026-05-01-ALL", "vendor": "ALL_VENDORS", "feed": "all", "status": "SUCCESS", "affected_sites": "ALL", "records_expected": 5400, "records_landed": 5400, "incident_ticket": None},
+    {"batch_id": "BATCH-2026-02-15-LAB", "vendor": "GlobalCentralLabs_Inc", "feed": "central_lab", "status": "FAILED_SFTP_TIMEOUT", "affected_sites": "SITE-202,SITE-203", "records_expected": lab_rows_skipped_outage, "records_landed": 0, "incident_ticket": "INC-8841"},
+    {"batch_id": "BATCH-2026-05-01-ALL", "vendor": "ALL_VENDORS", "feed": "all", "status": "SUCCESS", "affected_sites": "ALL", "records_expected": total_rows_landed, "records_landed": total_rows_landed, "incident_ticket": None},
 ])
 
 # Write files to Unity Catalog Volume
