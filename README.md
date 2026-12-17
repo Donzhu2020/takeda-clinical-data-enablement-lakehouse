@@ -60,6 +60,13 @@ unreconciled_rows = bronze_ingested_rows - silver_clean_rows - rejected_rows
 
 `rejected_rows` counts audit entries with disposition `REJECTED` or `SUPERSEDED`. Entries that still reach Silver (`CORRECTED_AND_PASSED`, `FLAGGED_PASSED`) are reported separately as `flagged_but_passed_rows`. After a pipeline run, `unreconciled_rows` is expected to be `0` for every feed; a non-zero value means a rule in the audit layer and the matching Silver constraint have drifted apart.
 
+### Statistical Definitions
+
+* **Subject-level aggregation**: in `biostats_patient_safety_summary`, adverse events and ALT results are aggregated per `USUBJID` before they are joined to `sdtm_dm`. This prevents row multiplication between the two one-to-many joins.
+* **`avg_subject_mean_alt`**: the unweighted mean of each subject's own mean ALT, so subjects with many repeat lab draws do not dominate the site/arm average.
+* **`serious_adverse_events`**: distinct adverse-event cases with `AESER = 'Y'` that reach Silver. SAEs with a missing 24-hour reporting timestamp are still counted (disposition `FLAGGED_PASSED`) and escalated through the audit layer.
+* **`pass_rate_pct`**: `silver_clean_rows / bronze_ingested_rows * 100` per feed. Note that for `EDC_DM` superseded duplicate pushes also reduce the pass rate, because Bronze counts every pushed row.
+
 ---
 
 ## Compliance & GxP Readiness (ALCOA+)
@@ -79,9 +86,18 @@ unreconciled_rows = bronze_ingested_rows - silver_clean_rows - rejected_rows
 
 ## Changelog
 
-### v2 — corrections after a code review of v1
+Releases are tagged in Git (`v1.0.0`, `v1.1.0`, `v1.2.0`). A condensed, release-by-release history is in [`CHANGELOG.md`](CHANGELOG.md); the tables below give the detail behind each fix.
 
-| # | Area | Problem in v1 | Fix in v2 |
+### v1.2.0 — documentation and logging polish
+
+* The generator's summary output now reports how many lab rows were never delivered because of the simulated SFTP outage, so the `records_expected` value in the vendor manifest can be checked against the log.
+* New root-level `CHANGELOG.md`, and Git tags `v1.0.0`, `v1.1.0` and `v1.2.0` marking each release.
+* README gains a "Statistical Definitions" section (subject-level aggregation, `avg_subject_mean_alt`, SAE counting, `pass_rate_pct`).
+* No pipeline logic changed in v1.2.0. The reconciliation, subject ID normalization, Gold aggregation and manifest fixes were already part of v1.1.0.
+
+### v1.1.0 — corrections after a code review of v1.0.0
+
+| # | Area | Problem in v1.0.0 | Fix in v1.1.0 |
 | :-- | :--- | :--- | :--- |
 | 1 | README / generator | The README claimed "11 realistic data defects", but only 10 anomalies were implemented (9 record-level defects + 1 feed outage), the table had 10 rows, and the code comments skipped numbers 7 and 9. | README now states 10; generator comments are numbered 1–10 consistently. |
 | 2 | Silver `sdtm_lb` | `WHERE SUBJ_ID LIKE '%-%-%'` filtered out the hyphen-less subject IDs before the `regexp_replace` could run, so the normalization was dead code and contradicted the README. | Filter removed. Drifted IDs are normalized (`SITE1010001` -> `SITE-101-0001`), kept in Silver, and still logged in the audit layer. |
@@ -92,12 +108,12 @@ unreconciled_rows = bronze_ingested_rows - silver_clean_rows - rejected_rows
 
 Additional hardening found while re-reviewing the fixes:
 
-| # | Area | Problem | Fix in v2 |
+| # | Area | Problem | Fix in v1.1.0 |
 | :-- | :--- | :--- | :--- |
 | 7 | Reconciliation KPIs | After fix #2, auto-corrected lab rows exist both in Silver and in the audit table, so `silver + quarantined` could exceed `bronze`. | New `disposition` column in the audit layer; KPIs now expose `rejected_rows`, `flagged_but_passed_rows` and `unreconciled_rows` (expected `0`). Dashboard datasets updated. |
 | 8 | Gold ALT metric | After fix #3 the metric is a mean of per-subject means, but the column was still called `avg_alt_level`. | Renamed to `avg_subject_mean_alt` and documented in the SQL. |
 | 9 | Vendor manifest | `records_expected` values (`420`, `5400`) were hard-coded and unrelated to the generated data. | Derived from the data: rows skipped by the simulated outage, and total rows landed. |
 
-### v1 — initial version
+### v1.0.0 — initial version
 
 First version of the pipeline, notebook, dashboard queries and documentation.

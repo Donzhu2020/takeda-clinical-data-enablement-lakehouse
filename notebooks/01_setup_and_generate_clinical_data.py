@@ -198,4 +198,4 @@ manifest_df.to_csv(f"{output_dir}/vendor_manifest/ingestion_manifest.csv", index
 
 print(f"Successfully generated clinical trial demo datasets in {output_dir}:")
 print(f"  - DM (Demographics): {len(dm_df)} rows | SV (Subject Visits): {len(sv_df)} rows")
-print(f"  - LB (Central Lab):  {len(lab_df)} rows | eCOA (Patient Diaries): {len(ecoa_df)} rows | AE (Safety): {len(ae_df)} rows")
+print(f"  - LB (Central Lab):  {len(lab_df)} rows (not delivered due to SFTP outage: {lab_rows_skipped_outage}) | eCOA (Patient Diaries): {len(ecoa_df)} rows | AE (Safety): {len(ae_df)} rows")
