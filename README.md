@@ -77,7 +77,7 @@ unreconciled_rows = bronze_ingested_rows - silver_clean_rows - rejected_rows
 ---
 
 ## How to Run (Databricks Free Edition / Serverless)
-1. **Setup & Generate Data**: Import `notebooks/01_setup_and_generate_clinical_data.py` into Databricks, attach to Serverless compute, and run both cells to provision Unity Catalog schemas/volumes and generate synthetic vendor files.
+1. **Setup & Generate Data**: Import `notebooks/01_setup_and_generate_clinical_data.py` into Databricks, attach to Serverless compute, and run all cells to provision Unity Catalog schemas/volumes and generate synthetic vendor files.
 2. **Deploy Lakeflow Pipeline**: Create an ETL Pipeline in Databricks (`takeda_clinical_data_pipeline`), add `pipelines/02_clinical_lakeflow_pipeline.sql` under `transformations/`, and click **Run pipeline**.
 3. **Launch DataOps Dashboard**: Create an AI/BI Dashboard using the three SQL datasets in `dashboards/03_dataops_monitoring_queries.sql` to monitor pass rates, reconciliation, defect breakdowns by site/vendor, and subject safety summaries.
 4. **Verify Governance**: Check `unreconciled_rows = 0` in `workspace.takeda_gold.dataops_reconciliation_kpis`, inspect column-level lineage in **Catalog Explorer** (`workspace.takeda_gold.biostats_patient_safety_summary` -> **Lineage**), and run `DESCRIBE HISTORY workspace.takeda_bronze.edc_dm_raw` in a SQL notebook to review the ingestion audit log.
@@ -92,6 +92,7 @@ Releases are tagged in Git (`v1`, `v2`, `v3`). A condensed, release-by-release h
 
 * The generator's summary output now reports how many lab rows were never delivered because of the simulated SFTP outage, so the `records_expected` value in the vendor manifest can be checked against the log.
 * New root-level `CHANGELOG.md`, and Git tags `v1`, `v2` and `v3` marking each release.
+* The generator notebook now opens with a version header cell (`v3`).
 * README gains a "Statistical Definitions" section (subject-level aggregation, `avg_subject_mean_alt`, SAE counting, `pass_rate_pct`).
 * No pipeline logic changed in v3. The reconciliation, subject ID normalization, Gold aggregation and manifest fixes were already part of v2.
 

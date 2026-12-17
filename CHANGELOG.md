@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Eac
 ## [v3] - 2026-12-16
 ### Added
 - `CHANGELOG.md` and Git tags (`v1`, `v2`, `v3`) so each iteration of the project can be inspected and compared.
+- The generator notebook opens with a markdown header cell showing the project version (`v3`).
 - README "Statistical Definitions" section (subject-level aggregation, `avg_subject_mean_alt`, SAE counting, `pass_rate_pct`).
 - The data generator's summary output now reports how many lab rows were never delivered because of the simulated EU SFTP outage, so the vendor manifest value can be checked against the log.
 

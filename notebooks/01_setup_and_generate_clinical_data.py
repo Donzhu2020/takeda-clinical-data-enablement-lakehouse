@@ -1,4 +1,13 @@
 # Databricks notebook source
+# MAGIC %md
+# MAGIC # Clinical Data Enablement & Vendor Quality Lakehouse: setup and synthetic data generator
+# MAGIC **Version:** v3 (see `CHANGELOG.md` in the repository for the release history)
+# MAGIC
+# MAGIC Creates the Unity Catalog schemas and landing volume, then generates synthetic multi-vendor
+# MAGIC clinical trial files (EDC, central lab, eCOA, pharmacovigilance, vendor manifest) for protocol `ONC-2026-304`.
+
+# COMMAND ----------
+
 # MAGIC %sql
 # MAGIC -- 1. Create Medallion & Audit Schemas (GxP-compliant architecture)
 # MAGIC CREATE SCHEMA IF NOT EXISTS workspace.takeda_bronze;
