@@ -1,5 +1,7 @@
 # Clinical Data Enablement & Vendor Quality Lakehouse (Databricks)
 
+**Current version: v3** · [Changelog](CHANGELOG.md) · Git tags: `v1`, `v2`, `v3`
+
 An end-to-end, GxP-aligned clinical data engineering and DataOps observability solution built on **Databricks Unity Catalog**, **Lakeflow Declarative Pipelines (DLT)**, and **AI/BI Dashboards**.
 
 Designed to simulate real-world **Functional Service Provider (FSP)** operations for global oncology clinical trials (`Protocol: ONC-2026-304`), this project demonstrates automated multi-vendor ingestion, data quality quarantine, CDISC SDTM standardization, and ALCOA+ audit traceability.
@@ -84,7 +86,7 @@ unreconciled_rows = bronze_ingested_rows - silver_clean_rows - rejected_rows
 
 ---
 
-## Changelog
+## Changelog (newest first)
 
 Releases are tagged in Git (`v1`, `v2`, `v3`). A condensed, release-by-release history is in [`CHANGELOG.md`](CHANGELOG.md); the tables below give the detail behind each fix.
 
