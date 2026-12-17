@@ -1,18 +1,18 @@
 # Changelog
 
 All notable changes to the **Clinical Data Enablement & Vendor Quality Lakehouse** project are documented in this file.
-The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/) for its Git tags.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Each release is marked with a Git tag named after the version (`v1`, `v2`, `v3`).
 
-## [v1.2.0] - 2026-12-16
+## [v3] - 2026-12-16
 ### Added
-- `CHANGELOG.md` and Git tags (`v1.0.0`, `v1.1.0`, `v1.2.0`) so each iteration of the project can be inspected and compared.
+- `CHANGELOG.md` and Git tags (`v1`, `v2`, `v3`) so each iteration of the project can be inspected and compared.
 - README "Statistical Definitions" section (subject-level aggregation, `avg_subject_mean_alt`, SAE counting, `pass_rate_pct`).
 - The data generator's summary output now reports how many lab rows were never delivered because of the simulated EU SFTP outage, so the vendor manifest value can be checked against the log.
 
 ### Changed
 - README changelog headings now use the same version numbers as the Git tags.
 
-## [v1.1.0] - 2026-12-16
+## [v2] - 2026-12-16
 ### Added
 - **Disposition-aware audit layer**: `takeda_audit.quarantine_clinical_anomalies` has a new `disposition` column with the values `REJECTED`, `SUPERSEDED` (older duplicate EDC push), `CORRECTED_AND_PASSED` (auto-normalized subject ID) and `FLAGGED_PASSED` (overdue SAE report, record kept in Silver).
 - **Duplicate record auditing**: a window function (`rn > 1`) logs superseded duplicate EDC pushes, so the `DUPLICATE_SUBJECT_RECORD` branch is reachable.
@@ -33,7 +33,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Removed
 - Dashboard Dataset 4 (`DESCRIBE HISTORY`), which is not a plain `SELECT` and cannot back an AI/BI dataset. The audit-history check now lives in the README's "Verify Governance" step.
 
-## [v1.0.0] - 2026-12-16
+## [v1] - 2026-12-16
 ### Added
 - End-to-end Databricks medallion architecture (`takeda_bronze`, `takeda_silver`, `takeda_gold`, `takeda_audit`) on Unity Catalog.
 - Synthetic multi-vendor clinical data generator simulating EDC, Central Lab, eCOA and Pharmacovigilance feeds for protocol `ONC-2026-304`.

@@ -86,18 +86,18 @@ unreconciled_rows = bronze_ingested_rows - silver_clean_rows - rejected_rows
 
 ## Changelog
 
-Releases are tagged in Git (`v1.0.0`, `v1.1.0`, `v1.2.0`). A condensed, release-by-release history is in [`CHANGELOG.md`](CHANGELOG.md); the tables below give the detail behind each fix.
+Releases are tagged in Git (`v1`, `v2`, `v3`). A condensed, release-by-release history is in [`CHANGELOG.md`](CHANGELOG.md); the tables below give the detail behind each fix.
 
-### v1.2.0 — documentation and logging polish
+### v3 — documentation and logging polish
 
 * The generator's summary output now reports how many lab rows were never delivered because of the simulated SFTP outage, so the `records_expected` value in the vendor manifest can be checked against the log.
-* New root-level `CHANGELOG.md`, and Git tags `v1.0.0`, `v1.1.0` and `v1.2.0` marking each release.
+* New root-level `CHANGELOG.md`, and Git tags `v1`, `v2` and `v3` marking each release.
 * README gains a "Statistical Definitions" section (subject-level aggregation, `avg_subject_mean_alt`, SAE counting, `pass_rate_pct`).
-* No pipeline logic changed in v1.2.0. The reconciliation, subject ID normalization, Gold aggregation and manifest fixes were already part of v1.1.0.
+* No pipeline logic changed in v3. The reconciliation, subject ID normalization, Gold aggregation and manifest fixes were already part of v2.
 
-### v1.1.0 — corrections after a code review of v1.0.0
+### v2 — corrections after a code review of v1
 
-| # | Area | Problem in v1.0.0 | Fix in v1.1.0 |
+| # | Area | Problem in v1 | Fix in v2 |
 | :-- | :--- | :--- | :--- |
 | 1 | README / generator | The README claimed "11 realistic data defects", but only 10 anomalies were implemented (9 record-level defects + 1 feed outage), the table had 10 rows, and the code comments skipped numbers 7 and 9. | README now states 10; generator comments are numbered 1–10 consistently. |
 | 2 | Silver `sdtm_lb` | `WHERE SUBJ_ID LIKE '%-%-%'` filtered out the hyphen-less subject IDs before the `regexp_replace` could run, so the normalization was dead code and contradicted the README. | Filter removed. Drifted IDs are normalized (`SITE1010001` -> `SITE-101-0001`), kept in Silver, and still logged in the audit layer. |
@@ -108,12 +108,12 @@ Releases are tagged in Git (`v1.0.0`, `v1.1.0`, `v1.2.0`). A condensed, release-
 
 Additional hardening found while re-reviewing the fixes:
 
-| # | Area | Problem | Fix in v1.1.0 |
+| # | Area | Problem | Fix in v2 |
 | :-- | :--- | :--- | :--- |
 | 7 | Reconciliation KPIs | After fix #2, auto-corrected lab rows exist both in Silver and in the audit table, so `silver + quarantined` could exceed `bronze`. | New `disposition` column in the audit layer; KPIs now expose `rejected_rows`, `flagged_but_passed_rows` and `unreconciled_rows` (expected `0`). Dashboard datasets updated. |
 | 8 | Gold ALT metric | After fix #3 the metric is a mean of per-subject means, but the column was still called `avg_alt_level`. | Renamed to `avg_subject_mean_alt` and documented in the SQL. |
 | 9 | Vendor manifest | `records_expected` values (`420`, `5400`) were hard-coded and unrelated to the generated data. | Derived from the data: rows skipped by the simulated outage, and total rows landed. |
 
-### v1.0.0 — initial version
+### v1 — initial version
 
 First version of the pipeline, notebook, dashboard queries and documentation.
